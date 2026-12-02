@@ -82,32 +82,68 @@ final class DropBoxFolderWatcher: NSObject, NSFilePresenter {
         log: OperationalLog
     ) {
         presentedItemOperationQueue.addOperation { [self] in
-            let previousFolder = self.watchFolderURL.path
-            self.invalidateFSEvents(wait: true)
-            self.filePresenter = filePresenter
-            let registration = presenterRegistrationAction(
+            self.performRetarget(
+                folderURL: folderURL,
+                ignorePatterns: ignorePatterns,
                 filePresenter: filePresenter,
-                currentlyRegistered: self.filePresenterRegistered
+                notifier: notifier,
+                log: log
             )
-            if registration.remove {
-                NSFileCoordinator.removeFilePresenter(self)
-                self.filePresenterRegistered = false
-                self.log.writeLine("removed file presenter")
-            }
-            self.watchFolderConfigured = folderURL.standardizedFileURL
-            self.watchFolderURL = folderURL.resolvingSymlinksInPath().standardizedFileURL
-            self.presentedItemURL = self.watchFolderConfigured
-            self.ignorePatterns = ignorePatterns
-            self.notifier = notifier
-            self.log = log
-            if self.watchFolderURL.path != previousFolder {
-                self.claimed.removeAll()
-            }
-            self.presenterGeneration += 1
-            self.start()
-            self.startupScan()
-            self.scheduleRegister()
         }
+    }
+
+    /// Same work as `retarget`, but does not return until the folder swap and startup scan finish.
+    func retargetAndWait(
+        folderURL: URL,
+        ignorePatterns: [String],
+        filePresenter: Bool,
+        notifier: WebhookNotifier,
+        log: OperationalLog
+    ) {
+        let op = BlockOperation { [self] in
+            self.performRetarget(
+                folderURL: folderURL,
+                ignorePatterns: ignorePatterns,
+                filePresenter: filePresenter,
+                notifier: notifier,
+                log: log
+            )
+        }
+        presentedItemOperationQueue.addOperations([op], waitUntilFinished: true)
+    }
+
+    private func performRetarget(
+        folderURL: URL,
+        ignorePatterns: [String],
+        filePresenter: Bool,
+        notifier: WebhookNotifier,
+        log: OperationalLog
+    ) {
+        let previousFolder = self.watchFolderURL.path
+        self.invalidateFSEvents(wait: true)
+        self.filePresenter = filePresenter
+        let registration = presenterRegistrationAction(
+            filePresenter: filePresenter,
+            currentlyRegistered: self.filePresenterRegistered
+        )
+        if registration.remove {
+            NSFileCoordinator.removeFilePresenter(self)
+            self.filePresenterRegistered = false
+            self.log.writeLine("removed file presenter")
+        }
+        self.watchFolderConfigured = folderURL.standardizedFileURL
+        self.watchFolderURL = folderURL.resolvingSymlinksInPath().standardizedFileURL
+        self.presentedItemURL = self.watchFolderConfigured
+        self.ignorePatterns = ignorePatterns
+        self.notifier = notifier
+        self.log = log
+        if self.watchFolderURL.path != previousFolder {
+            self.claimed.removeAll()
+        }
+        self.presenterGeneration += 1
+        self.start()
+        self.startupScan()
+        self.scheduleRegister()
     }
 
     func registerOnMainRunLoop() {

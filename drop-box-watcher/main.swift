@@ -32,7 +32,7 @@ func applyReloadedConfig(_ updated: DropBoxWatcherConfig, log newLog: Operationa
     DropBoxWatcherProcess.config = updated
     DropBoxWatcherProcess.log = newLog
     DropBoxWatcherProcess.notifier = notifier
-    DropBoxWatcherProcess.watcher.retarget(
+    DropBoxWatcherProcess.watcher.retargetAndWait(
         folderURL: URL(fileURLWithPath: updated.watchFolder),
         ignorePatterns: updated.ignorePatterns,
         filePresenter: updated.filePresenter,
