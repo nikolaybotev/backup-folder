@@ -610,10 +610,21 @@ fi
 WATCH_TWO="$TMPROOT/watch-two"
 mkdir -p "$WATCH_TWO"
 printf 'second-folder' >"$WATCH_TWO/second.txt"
+WATCH_TWO_LOG="$(python3 - "$WATCH_TWO" <<'PY'
+import os, sys
+print(os.path.realpath(sys.argv[1]))
+PY
+)"
 reload_size="$(log_byte_count "$LOG")"
+posts_before_two="$(wc -l < "$POSTS" | tr -d ' ')"
 write_watcher_config "$WATCH_TWO" 600
 if ! wait_for_new_log_line "config reloaded" "$LOG" "$reload_size" 10; then
   echo "macos-watcher: valid second folder did not log config reloaded" >&2
+  print_watcher_diagnostics
+  exit 1
+fi
+if ! wait_for_new_log_line "started watch_folder=${WATCH_TWO_LOG}" "$LOG" "$reload_size" 10; then
+  echo "macos-watcher: reload did not retarget to the second folder" >&2
   print_watcher_diagnostics
   exit 1
 fi
@@ -622,13 +633,12 @@ if ! wait_for_new_log_line "fsevents stream started" "$LOG" "$reload_size" 10; t
   print_watcher_diagnostics
   exit 1
 fi
-if ! wait_for_new_log_line "started watch_folder=${WATCH_TWO}" "$LOG" "$reload_size" 10; then
-  echo "macos-watcher: reload did not retarget to the second folder" >&2
+if ! wait_for_new_log_line "webhook enqueue files=second.txt" "$LOG" "$reload_size" 15; then
+  echo "macos-watcher: second folder startup scan did not enqueue second.txt" >&2
   print_watcher_diagnostics
   exit 1
 fi
 assert_watcher_alive
-posts_before_two="$(wc -l < "$POSTS" | tr -d ' ')"
 if ! poll_for_files '["second.txt"]' "$posts_before_two"; then
   echo "macos-watcher: second folder did not notify for pre-reload file" >&2
   cat "$POSTS" 2>/dev/null >&2 || true
