@@ -105,6 +105,7 @@ final class DropBoxFolderWatcher: NSObject, NSFilePresenter {
             }
             self.presenterGeneration += 1
             self.start()
+            self.startupScan()
             self.scheduleRegister()
         }
     }
