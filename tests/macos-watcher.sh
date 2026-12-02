@@ -610,9 +610,11 @@ fi
 WATCH_TWO="$TMPROOT/watch-two"
 mkdir -p "$WATCH_TWO"
 printf 'second-folder' >"$WATCH_TWO/second.txt"
+# Match watchFolderURL.path from resolvingSymlinksInPath().standardizedFileURL (not realpath:
+# TMPDIR often yields T//… while the process logs T/… with one slash).
 WATCH_TWO_LOG="$(python3 - "$WATCH_TWO" <<'PY'
 import os, sys
-print(os.path.realpath(sys.argv[1]))
+print(os.path.normpath(os.path.abspath(sys.argv[1])))
 PY
 )"
 reload_size="$(log_byte_count "$LOG")"
