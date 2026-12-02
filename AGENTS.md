@@ -52,6 +52,7 @@ Small macOS CLI that snapshots a folder with APFS copy-on-write clones (`backup-
 - Do not put `retention` in the watcher config; tiers belong in the backup config only.
 - Do not treat the four-hour-through-30-day tier list as the code default; absent keys resolve to `defaultTiers` in `Retention.swift`.
 - Do not gate watcher rechecks on direct-child paths only; nested regular files are in scope via `WatchScope.swift`.
+- Do not stat, resolve, or log a file-presenter path that is outside the configured watch directory; a move out is only a leave.
 
 ## Cursor Cloud specific instructions
 

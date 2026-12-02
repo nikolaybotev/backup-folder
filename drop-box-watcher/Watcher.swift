@@ -210,6 +210,11 @@ final class DropBoxFolderWatcher: NSObject, NSFilePresenter {
         return claim
     }
 
+    private var watchSpellings: [String] {
+        var seen = Set<String>()
+        return [watchFolderConfigured.path, watchFolderURL.path].filter { seen.insert($0).inserted }
+    }
+
     private func enqueueClaims(_ batch: [WebhookClaim]) {
         guard !batch.isEmpty else { return }
         let names = batch.map(\.fileName).joined(separator: ",")
@@ -274,21 +279,35 @@ final class DropBoxFolderWatcher: NSObject, NSFilePresenter {
     // MARK: - NSFilePresenter
 
     func presentedSubitemDidChange(at url: URL) {
+        guard WatchPathGate.isLexicallyInside(url.path, watchSpellings: watchSpellings) else { return }
         log.writeLine("presenter callback subitemDidChange path=\(url.path)")
         handleURLs([url])
     }
 
     func presentedSubitemDidAppear(at url: URL) {
+        guard WatchPathGate.isLexicallyInside(url.path, watchSpellings: watchSpellings) else { return }
         log.writeLine("presenter callback subitemDidAppear path=\(url.path)")
         handleURLs([url])
     }
 
     func presentedSubitem(at oldURL: URL, didMoveTo newURL: URL) {
-        log.writeLine("presenter callback subitemDidMove path=\(newURL.path)")
-        handleURLs([newURL])
+        switch WatchPathGate.subitemMoveEffect(
+            oldPath: oldURL.path,
+            newPath: newURL.path,
+            watchSpellings: watchSpellings
+        ) {
+        case .recheck:
+            log.writeLine("presenter callback subitemDidMove path=\(newURL.path)")
+            handleURLs([newURL])
+        case .leave(dropOldClaim: true):
+            presentedSubitemDidDisappear(at: oldURL)
+        case .leave(dropOldClaim: false):
+            break
+        }
     }
 
     func presentedSubitemDidDisappear(at url: URL) {
+        guard WatchPathGate.isLexicallyInside(url.path, watchSpellings: watchSpellings) else { return }
         dropClaims(forStandardizedPath: url.resolvingSymlinksInPath().standardizedFileURL.path)
     }
 

@@ -30,6 +30,7 @@ struct DropBoxWatcherTests {
         testExampleConfigFile()
         testInstallSurfaceFiles()
         testWatchScope()
+        testWatchPathGate()
         print("drop-box-watcher-tests: OK")
     }
 
@@ -533,6 +534,123 @@ struct DropBoxWatcherTests {
             assert(cfg.ignorePatterns == wantIgnore, "example ignore list")
         case .failure(let err):
             fail("example config parse: \(err)")
+        }
+    }
+
+    static func testWatchPathGate() {
+        let defaultWatch = ["/data/watch", "/data/watch"]
+
+        func expectInside(_ path: String, spellings: [String] = defaultWatch, _ label: String) {
+            assert(
+                WatchPathGate.isLexicallyInside(path, watchSpellings: spellings),
+                "\(label): expected inside \(path)"
+            )
+        }
+
+        func expectOutside(_ path: String, spellings: [String] = defaultWatch, _ label: String) {
+            assert(
+                !WatchPathGate.isLexicallyInside(path, watchSpellings: spellings),
+                "\(label): expected outside \(path)"
+            )
+        }
+
+        func expectMove(
+            old: String,
+            new: String,
+            spellings: [String] = defaultWatch,
+            want: WatchPathGate.SubitemMoveEffect,
+            _ label: String
+        ) {
+            let got = WatchPathGate.subitemMoveEffect(oldPath: old, newPath: new, watchSpellings: spellings)
+            assert(got == want, "\(label): got \(got) want \(want)")
+        }
+
+        expectMove(
+            old: "/data/watch/a.md",
+            new: "/other/place/a.md",
+            want: .leave(dropOldClaim: true),
+            "move file out"
+        )
+        expectMove(
+            old: "/data/watch/sub/dir/file.md",
+            new: "/other/place/dir",
+            want: .leave(dropOldClaim: true),
+            "move subfolder out"
+        )
+        expectMove(
+            old: "/data/watch/a.md",
+            new: "/data/watch/../other/a.md",
+            want: .leave(dropOldClaim: true),
+            "dot-dot escape"
+        )
+        expectMove(
+            old: "/data/watch/a.md",
+            new: "/data/watch-extra/a.md",
+            want: .leave(dropOldClaim: true),
+            "prefix sibling"
+        )
+        expectMove(
+            old: "/data/watch/a.md",
+            new: "/data/watch/sub/b.md",
+            want: .recheck,
+            "move within tree"
+        )
+        expectMove(
+            old: "/data/watch/a.md",
+            new: "/data/watch/./sub//b.md",
+            want: .recheck,
+            "move within with dot and extra slashes"
+        )
+        expectMove(
+            old: "/other/a.md",
+            new: "/data/watch/b.md",
+            want: .recheck,
+            "move in from outside"
+        )
+        expectMove(
+            old: "/outside/a.md",
+            new: "/also/outside/b.md",
+            want: .leave(dropOldClaim: false),
+            "move between outside paths"
+        )
+
+        let dualSpellings = ["/tmp/watch", "/private/tmp/watch"]
+        expectMove(
+            old: "/tmp/watch/a.md",
+            new: "/private/tmp/watch/b.md",
+            spellings: dualSpellings,
+            want: .recheck,
+            "resolved spelling move within"
+        )
+        expectMove(
+            old: "/tmp/watch/a.md",
+            new: "/private/var/elsewhere/b.md",
+            spellings: dualSpellings,
+            want: .leave(dropOldClaim: true),
+            "leave via private destination"
+        )
+        expectMove(
+            old: "/data/watch/a.md",
+            new: "other/a.md",
+            want: .leave(dropOldClaim: true),
+            "relative destination"
+        )
+
+        let rootWatch = ["/"]
+        expectMove(
+            old: "/outside/a.md",
+            new: "/other/a.md",
+            spellings: rootWatch,
+            want: .recheck,
+            "root watch spelling treats absolute as inside"
+        )
+
+        for pattern in [
+            "FileManager", "resolvingSymlinksInPath", "resourceValues", "attributesOfItem",
+            "destinationOfSymbolicLink", "Task.sleep", "usleep", "sleep(", "Timer", "asyncAfter",
+        ] {
+            let gateText = (try? String(contentsOfFile: "drop-box-watcher/WatchPathGate.swift", encoding: .utf8)) ?? ""
+            assert(!gateText.contains(pattern), "WatchPathGate must not contain \(pattern)")
         }
     }
 
