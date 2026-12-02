@@ -48,6 +48,68 @@ if [[ -f drop-box-watcher/WatchPathGate.swift ]]; then
   done
 fi
 
+if [[ -f drop-box-watcher/PresenterRegistration.swift ]]; then
+  for pattern in CoreServices NSFileCoordinator FileManager Timer asyncAfter 'Task.sleep' usleep 'sleep('; do
+    if grep -q "$pattern" drop-box-watcher/PresenterRegistration.swift; then
+      echo "linux-unit: forbidden pattern $pattern in PresenterRegistration.swift" >&2
+      exit 1
+    fi
+  done
+fi
+
+if [[ -f drop-box-watcher/Watcher.swift ]]; then
+  python3 - <<'PY'
+import sys
+
+path = "drop-box-watcher/Watcher.swift"
+text = open(path, encoding="utf-8").read()
+if text.count("addFilePresenter") != 1:
+    print("linux-unit: addFilePresenter must appear once", file=sys.stderr)
+    sys.exit(1)
+idx = text.find("addFilePresenter")
+if "registerOnMainRunLoop" not in text[max(0, idx - 800):idx]:
+    print("linux-unit: addFilePresenter must be in registerOnMainRunLoop", file=sys.stderr)
+    sys.exit(1)
+remove_count = text.count("removeFilePresenter")
+if remove_count != 2:
+    print(f"linux-unit: removeFilePresenter expected twice, got {remove_count}", file=sys.stderr)
+    sys.exit(1)
+for label in ("retarget", "deinit"):
+    fn = text.find(f"func {label}")
+    if fn < 0 and label == "deinit":
+        fn = text.find("deinit {")
+    if fn < 0:
+        print(f"linux-unit: missing {label}", file=sys.stderr)
+        sys.exit(1)
+    snippet = text[fn:fn + 2500]
+    if "removeFilePresenter" not in snippet:
+        print(f"linux-unit: removeFilePresenter missing in {label}", file=sys.stderr)
+        sys.exit(1)
+reg_start = text.find("func registerOnMainRunLoop")
+if reg_start < 0:
+    print("linux-unit: missing registerOnMainRunLoop", file=sys.stderr)
+    sys.exit(1)
+reg_end = text.find("\n    private func ", reg_start + 1)
+if reg_end < 0:
+    reg_end = text.find("\n    func ", reg_start + 20)
+body = text[reg_start:reg_end] if reg_end > reg_start else text[reg_start:]
+if body.count("startupScan()") != 1:
+    print("linux-unit: startupScan must appear once in registerOnMainRunLoop", file=sys.stderr)
+    sys.exit(1)
+add_idx = body.find("addFilePresenter")
+scan_idx = body.find("startupScan()")
+if add_idx >= 0 and scan_idx < add_idx:
+    print("linux-unit: startupScan must follow add-or-skip", file=sys.stderr)
+    sys.exit(1)
+if add_idx >= 0:
+    add_block_start = body.rfind("{", 0, add_idx)
+    scan_block = body[add_block_start:scan_idx] if add_block_start >= 0 else ""
+    if "startupScan()" in scan_block:
+        print("linux-unit: startupScan must not sit inside addFilePresenter block", file=sys.stderr)
+        sys.exit(1)
+PY
+fi
+
 if [[ -f drop-box-watcher/Watcher.swift ]]; then
   python3 - <<'PY'
 import sys
@@ -137,8 +199,13 @@ trap 'rm -f "$BIN"' EXIT
 
 swiftc -O \
   Sources/ToolConfig/TomlSubset.swift \
+  Sources/backup-folder/Retention.swift \
+  Sources/backup-folder/PathCheck.swift \
+  Sources/backup-folder/FolderJob.swift \
+  Sources/backup-folder/BackupConfig.swift \
   drop-box-watcher/Config.swift \
   drop-box-watcher/ConfigReload.swift \
+  drop-box-watcher/PresenterRegistration.swift \
   drop-box-watcher/Readiness.swift \
   drop-box-watcher/WatchPathGate.swift \
   drop-box-watcher/WatchScope.swift \

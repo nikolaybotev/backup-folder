@@ -62,6 +62,8 @@ Cloud agents boot the default image and run [`.cursor/install.sh`](.cursor/insta
 
 `drop-box-watcher` watches one folder (the iCloud **Drop Box** folder on Desktop; Apple's iCloud exclude list uses the name `Dropbox`, which is not this folder). When a regular file is fully present on disk at any depth under that folder, it POSTs a nudge to a Grok Bot routine webhook. A path that leaves the watch folder is not read and is not named in the log. Files already present under the same top-level child share one nudge for the claim triples that are new in that pass. The ignore list still matches leaf names only. Deleting an emptied folder after a nudge does not POST again. List the folder and move files; the watcher does not.
 
+In `[behavior]`, `file_presenter` is a boolean; the default is false, and an omitted key is false. When false, this process does not register an `NSFilePresenter`; FSEvents and the startup scan still report ready files, and there is no re-check timer. When true, the file presenter stays enabled.
+
 Run `scripts/test-webhook.sh` in this repo to send one manual empty POST using the `url` and `key` from your watcher config.
 
 Example config: [`drop-box-watcher.example.toml`](drop-box-watcher.example.toml). LaunchAgent template: [`launchd/drop-box-watcher.plist.template`](launchd/drop-box-watcher.plist.template) (label `com.nikolaybotev.drop-box-watcher`).

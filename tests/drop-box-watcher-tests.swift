@@ -28,6 +28,9 @@ struct DropBoxWatcherTests {
         testLogRedaction()
         await testWebhookNotifier()
         testExampleConfigFile()
+        testFilePresenterConfig()
+        testPresenterRegistration()
+        testBackupConcurrencyBoolean()
         testInstallSurfaceFiles()
         testWatchScope()
         testWatchPathGate()
@@ -49,6 +52,7 @@ struct DropBoxWatcherTests {
         case .success(let cfg):
             assert(cfg.watchFolder == "/tmp/watch", "watch_folder")
             assert(cfg.webhookURL.hasPrefix("https://"), "https url")
+            assert(cfg.filePresenter == false, "default file_presenter")
         case .failure: fail("valid https config")
         }
 
@@ -196,9 +200,20 @@ struct DropBoxWatcherTests {
             fail("float")
         }
 
+        switch parseTomlSubset("flag = true\n") {
+        case .success(let root):
+            guard case .boolean(true) = root["flag"]?.content else { fail("true boolean") }
+        case .failure(let err):
+            fail("true boolean parse \(err.message)")
+        }
+        switch parseTomlSubset("flag = false\n") {
+        case .success(let root):
+            guard case .boolean(false) = root["flag"]?.content else { fail("false boolean") }
+        case .failure(let err):
+            fail("false boolean parse \(err.message)")
+        }
+
         let rejected = [
-            "flag = true",
-            "flag = false",
             "name = 'literal'",
             "point = { x = 1 }",
             "when = 1979-05-27",
@@ -377,6 +392,7 @@ struct DropBoxWatcherTests {
         path = "/tmp/log"
         """
         guard case .success(let current) = parseConfigTOML(base) else { fail("reload baseline") }
+        assert(!current.filePresenter, "reload baseline defaults file_presenter false")
 
         let commented = "# comment only\n" + base
         guard case .success(let same) = parseConfigTOML(commented) else { fail("comment-only parse") }
@@ -460,6 +476,107 @@ struct DropBoxWatcherTests {
         case .success:
             fail("0644 reload read should fail")
         }
+
+        var presenterOn = current
+        presenterOn.filePresenter = true
+        switch decideConfigReload(current: current, read: .success(presenterOn)) {
+        case .applyAndLog(let updated):
+            assert(updated.filePresenter, "file_presenter true applies")
+        default:
+            fail("file_presenter change should apply")
+        }
+
+        guard case .success(let sameOmit) = parseConfigTOML(base) else { fail("omit parse") }
+        switch decideConfigReload(current: sameOmit, read: .success(current)) {
+        case .unchanged:
+            break
+        default:
+            fail("omit file_presenter with match should be unchanged")
+        }
+    }
+
+    static func testFilePresenterConfig() {
+        let base = """
+        watch_folder = "/tmp/watch"
+        [webhook]
+        url = "https://example.invalid/routine"
+        key = "k"
+        [behavior]
+        ignore = []
+        [log]
+        path = "/tmp/log"
+        """
+        guard case .success(let omitted) = parseConfigTOML(base) else { fail("omit parse") }
+        assert(!omitted.filePresenter, "omitted false")
+
+        let explicitFalse = base.replacingOccurrences(
+            of: "ignore = []",
+            with: "file_presenter = false\nignore = []"
+        )
+        guard case .success(let cfgFalse) = parseConfigTOML(explicitFalse) else { fail("false parse") }
+        assert(!cfgFalse.filePresenter, "explicit false")
+
+        let explicitTrue = base.replacingOccurrences(
+            of: "ignore = []",
+            with: "file_presenter = true\nignore = []"
+        )
+        guard case .success(let cfgTrue) = parseConfigTOML(explicitTrue) else { fail("true parse") }
+        assert(cfgTrue.filePresenter, "explicit true")
+
+        let stringVal = base.replacingOccurrences(
+            of: "ignore = []",
+            with: "file_presenter = \"true\"\nignore = []"
+        )
+        switch parseConfigTOML(stringVal) {
+        case .success:
+            fail("string file_presenter")
+        case .failure(.parse(let msg)):
+            assert(msg.contains("expected a boolean for file_presenter"), "string boolean error")
+        default:
+            fail("string file_presenter kind")
+        }
+
+        let unknownBehavior = base.replacingOccurrences(
+            of: "ignore = []",
+            with: "extra = true\nignore = []"
+        )
+        switch parseConfigTOML(unknownBehavior) {
+        case .success:
+            fail("unknown behavior key")
+        case .failure(.parse(let msg)):
+            assert(msg.contains("unknown key extra in [behavior]"), "unknown behavior")
+        default:
+            fail("unknown behavior kind")
+        }
+    }
+
+    static func testPresenterRegistration() {
+        let rows: [(Bool, Bool, Bool, Bool)] = [
+            (false, false, false, false),
+            (false, true, true, false),
+            (true, false, false, true),
+            (true, true, true, true),
+        ]
+        for (flag, registered, wantRemove, wantAdd) in rows {
+            let got = presenterRegistrationAction(filePresenter: flag, currentlyRegistered: registered)
+            assert(got.remove == wantRemove, "remove \(flag),\(registered)")
+            assert(got.add == wantAdd, "add \(flag),\(registered)")
+        }
+    }
+
+    static func testBackupConcurrencyBoolean() {
+        let text = """
+        concurrency = true
+        [[folder]]
+        source = "/ABS/SOURCE"
+        dest = "/ABS/BACKUP-DIR"
+        """
+        switch parseBackupConfig(text) {
+        case .success:
+            fail("concurrency boolean")
+        case .failure(let err):
+            assert(String(describing: err).contains("expected an integer for concurrency"), "concurrency guard")
+        }
     }
 
     static func testIgnorePatterns() {
@@ -532,6 +649,7 @@ struct DropBoxWatcherTests {
             assert(cfg.logPath.hasPrefix("/ABS/PATH/TO/HOME/"), "example log path placeholder")
             let wantIgnore = [".DS_Store", ".*", "*.icloud", "*.download", "*.crdownload", "*.part"]
             assert(cfg.ignorePatterns == wantIgnore, "example ignore list")
+            assert(!cfg.filePresenter, "example file_presenter false")
         case .failure(let err):
             fail("example config parse: \(err)")
         }

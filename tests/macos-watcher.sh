@@ -254,6 +254,8 @@ if [[ "$CONFIG_LOG" != "$LOG" ]]; then
 fi
 echo "macos-watcher: operational log path=${LOG}" >&2
 
+printf 'scan' >"$LINK_WATCH/bootstrap-scan.txt"
+
 "$BIN" "$CONFIG" >"$WATCHER_STDOUT" 2>"$WATCHER_STDERR" &
 WATCHER_PID=$!
 
@@ -298,8 +300,30 @@ if ! wait_for_log_line "started watch_folder=" "$LOG"; then
   exit 1
 fi
 
-if ! wait_for_log_line "registered file presenter" "$LOG"; then
-  echo "macos-watcher: watcher never registered file presenter on main run loop" >&2
+if ! wait_for_log_line "fsevents stream started" "$LOG"; then
+  echo "macos-watcher: watcher never started fsevents stream" >&2
+  print_watcher_diagnostics
+  exit 1
+fi
+
+if python3 - "$LOG" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+for needle in ("registering file presenter", "registered file presenter", "removed file presenter"):
+    if needle in text:
+        sys.exit(1)
+PY
+then
+  :
+else
+  echo "macos-watcher: default start must not log presenter registration" >&2
+  print_watcher_diagnostics
+  exit 1
+fi
+
+if ! poll_for_files '["bootstrap-scan.txt"]'; then
+  echo "macos-watcher: timed out waiting for startup-scan nudge for bootstrap-scan.txt" >&2
+  cat "$POSTS" 2>/dev/null >&2 || true
   print_watcher_diagnostics
   exit 1
 fi
@@ -525,16 +549,24 @@ PY
 write_watcher_config() {
   local watch_folder="$1"
   local mode="$2"
-  cat >"$CONFIG" <<EOF
+  local file_presenter="${3:-}"
+  {
+    cat <<EOF
 watch_folder = "${watch_folder}"
 [webhook]
 url = "http://127.0.0.1:${PORT}/"
 key = "${TEST_KEY}"
 [behavior]
+EOF
+    if [[ -n "$file_presenter" ]]; then
+      echo "file_presenter = ${file_presenter}"
+    fi
+    cat <<EOF
 ignore = [".DS_Store", ".*", "*.icloud", "*.download", "*.crdownload", "*.part"]
 [log]
 path = "${LOG}"
 EOF
+  } >"$CONFIG"
   chmod "$mode" "$CONFIG"
 }
 
@@ -577,10 +609,24 @@ fi
 
 WATCH_TWO="$TMPROOT/watch-two"
 mkdir -p "$WATCH_TWO"
+printf 'second-folder' >"$WATCH_TWO/second.txt"
+# Match watchFolderURL.path from resolvingSymlinksInPath().standardizedFileURL (not realpath:
+# TMPDIR often yields T//… while the process logs T/… with one slash).
+WATCH_TWO_LOG="$(python3 - "$WATCH_TWO" <<'PY'
+import os, sys
+print(os.path.normpath(os.path.abspath(sys.argv[1])))
+PY
+)"
 reload_size="$(log_byte_count "$LOG")"
+posts_before_two="$(wc -l < "$POSTS" | tr -d ' ')"
 write_watcher_config "$WATCH_TWO" 600
 if ! wait_for_new_log_line "config reloaded" "$LOG" "$reload_size" 10; then
   echo "macos-watcher: valid second folder did not log config reloaded" >&2
+  print_watcher_diagnostics
+  exit 1
+fi
+if ! wait_for_new_log_line "started watch_folder=${WATCH_TWO_LOG}" "$LOG" "$reload_size" 10; then
+  echo "macos-watcher: reload did not retarget to the second folder" >&2
   print_watcher_diagnostics
   exit 1
 fi
@@ -589,12 +635,129 @@ if ! wait_for_new_log_line "fsevents stream started" "$LOG" "$reload_size" 10; t
   print_watcher_diagnostics
   exit 1
 fi
+if ! wait_for_new_log_line "webhook enqueue files=second.txt" "$LOG" "$reload_size" 15; then
+  echo "macos-watcher: second folder startup scan did not enqueue second.txt" >&2
+  print_watcher_diagnostics
+  exit 1
+fi
 assert_watcher_alive
-posts_before_two="$(wc -l < "$POSTS" | tr -d ' ')"
-printf 'second-folder' >"$WATCH_TWO/second.txt"
 if ! poll_for_files '["second.txt"]' "$posts_before_two"; then
-  echo "macos-watcher: second folder did not notify" >&2
+  echo "macos-watcher: second folder did not notify for pre-reload file" >&2
   cat "$POSTS" 2>/dev/null >&2 || true
+  print_watcher_diagnostics
+  exit 1
+fi
+posts_before_after_reload="$(wc -l < "$POSTS" | tr -d ' ')"
+printf 'after-stream' >"$WATCH_TWO/after-reload.txt"
+if ! poll_for_files '["after-reload.txt"]' "$posts_before_after_reload"; then
+  echo "macos-watcher: second folder did not notify after stream start" >&2
+  cat "$POSTS" 2>/dev/null >&2 || true
+  print_watcher_diagnostics
+  exit 1
+fi
+if python3 - "$LOG" "$reload_size" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+start = int(sys.argv[2])
+tail = text[start:]
+for needle in ("registering file presenter", "registered file presenter", "removed file presenter"):
+    if needle in tail:
+        sys.exit(1)
+PY
+then
+  :
+else
+  echo "macos-watcher: folder reload must not log presenter lines" >&2
+  exit 1
+fi
+assert_watcher_alive
+
+REAL_PRES="$TMPROOT/watch-presenter-on"
+LOG_PRES="$TMPROOT/watcher-presenter.log"
+WATCHER_STDOUT_PRES="$TMPROOT/watcher-presenter.stdout"
+WATCHER_STDERR_PRES="$TMPROOT/watcher-presenter.stderr"
+CONFIG_PRES="$TMPROOT/config-presenter.toml"
+mkdir -p "$REAL_PRES"
+printf 'pre-presenter' >"$REAL_PRES/pre-presenter.txt"
+cat >"$CONFIG_PRES" <<EOF
+watch_folder = "${REAL_PRES}"
+[webhook]
+url = "http://127.0.0.1:${PORT}/"
+key = "${TEST_KEY}"
+[behavior]
+file_presenter = true
+ignore = [".DS_Store", ".*", "*.icloud", "*.download", "*.crdownload", "*.part"]
+[log]
+path = "${LOG_PRES}"
+EOF
+chmod 0600 "$CONFIG_PRES"
+"$BIN" "$CONFIG_PRES" >"$WATCHER_STDOUT_PRES" 2>"$WATCHER_STDERR_PRES" &
+PRES_PID=$!
+if ! wait_for_log_line "registered file presenter" "$LOG_PRES" 15; then
+  echo "macos-watcher: cold start with file_presenter true never registered" >&2
+  kill "$PRES_PID" 2>/dev/null || true
+  exit 1
+fi
+if ! poll_for_files '["pre-presenter.txt"]'; then
+  echo "macos-watcher: presenter-on cold start missed pre-existing file" >&2
+  kill "$PRES_PID" 2>/dev/null || true
+  exit 1
+fi
+posts_pres_before="$(wc -l < "$POSTS" | tr -d ' ')"
+printf 'post-presenter' >"$REAL_PRES/post-presenter.txt"
+if ! poll_for_files '["post-presenter.txt"]' "$posts_pres_before"; then
+  echo "macos-watcher: presenter-on cold start missed post-registration file" >&2
+  kill "$PRES_PID" 2>/dev/null || true
+  exit 1
+fi
+kill "$PRES_PID" 2>/dev/null || true
+wait "$PRES_PID" 2>/dev/null || true
+
+reload_size="$(log_byte_count "$LOG")"
+write_watcher_config "$WATCH_TWO" 600 true
+if ! wait_for_new_log_line "registered file presenter" "$LOG" "$reload_size" 15; then
+  echo "macos-watcher: reload to file_presenter true never registered" >&2
+  print_watcher_diagnostics
+  exit 1
+fi
+assert_watcher_alive
+posts_before_enable="$(wc -l < "$POSTS" | tr -d ' ')"
+printf 'enable-on' >"$WATCH_TWO/enable-on.txt"
+if ! poll_for_files '["enable-on.txt"]' "$posts_before_enable"; then
+  echo "macos-watcher: reload to true did not notify" >&2
+  print_watcher_diagnostics
+  exit 1
+fi
+
+reload_size="$(log_byte_count "$LOG")"
+write_watcher_config "$WATCH_TWO" 600 false
+if ! wait_for_new_log_line "removed file presenter" "$LOG" "$reload_size" 15; then
+  echo "macos-watcher: reload to file_presenter false never removed presenter" >&2
+  print_watcher_diagnostics
+  exit 1
+fi
+if python3 - "$LOG" "$reload_size" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+tail = text[int(sys.argv[2]):]
+remove_at = tail.find("removed file presenter")
+if remove_at < 0:
+    sys.exit(1)
+after_remove = tail[remove_at:]
+if "registered file presenter" in after_remove:
+    sys.exit(1)
+PY
+then
+  :
+else
+  echo "macos-watcher: must not re-register after reload to false" >&2
+  exit 1
+fi
+assert_watcher_alive
+posts_before_disable="$(wc -l < "$POSTS" | tr -d ' ')"
+printf 'disable-off' >"$WATCH_TWO/disable-off.txt"
+if ! poll_for_files '["disable-off.txt"]' "$posts_before_disable"; then
+  echo "macos-watcher: reload to false did not notify" >&2
   print_watcher_diagnostics
   exit 1
 fi

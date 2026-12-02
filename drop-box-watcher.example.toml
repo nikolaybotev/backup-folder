@@ -8,6 +8,8 @@ url = "https://example.invalid/routine"
 key = "REPLACE-WITH-ROUTINE-KEY"
 
 [behavior]
+# Default is false when file_presenter is omitted.
+file_presenter = false
 ignore = [".DS_Store", ".*", "*.icloud", "*.download", "*.crdownload", "*.part"]
 
 [log]

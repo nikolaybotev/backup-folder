@@ -7,6 +7,7 @@ public struct TomlValue: Equatable {
     public enum Content: Equatable {
         case string(String)
         case integer(Int)
+        case boolean(Bool)
         case arrayOfStrings([String])
         case table([String: TomlValue])
         case arrayOfTables([[String: TomlValue]])
@@ -67,6 +68,7 @@ private struct ParseFailure: Error {
 private enum BuildValue {
     case string(Int, String)
     case integer(Int, Int)
+    case boolean(Int, Bool)
     case arrayOfStrings(Int, [String])
     case table(MutableTable)
     case arrayOfTables(Int, MutableTableArray)
@@ -344,8 +346,11 @@ private final class TomlSubsetParser {
         if isRejectedIntegerToken(token) {
             return .failure(rejected(line, "invalid integer"))
         }
-        if token == "true" || token == "false" {
-            return .failure(rejected(line, "boolean"))
+        if token == "true" {
+            return .success(.boolean(line, true))
+        }
+        if token == "false" {
+            return .success(.boolean(line, false))
         }
         if isDateToken(token) {
             return .failure(rejected(line, "date"))
@@ -367,6 +372,8 @@ private final class TomlSubsetParser {
             return TomlValue(line: line, content: .string(text))
         case .integer(let line, let number):
             return TomlValue(line: line, content: .integer(number))
+        case .boolean(let line, let flag):
+            return TomlValue(line: line, content: .boolean(flag))
         case .arrayOfStrings(let line, let items):
             return TomlValue(line: line, content: .arrayOfStrings(items))
         case .table(let table):

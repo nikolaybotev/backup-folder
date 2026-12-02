@@ -8,6 +8,7 @@ struct DropBoxWatcherConfig: Equatable {
     var webhookURL: String
     var webhookKey: String
     var ignorePatterns: [String]
+    var filePresenter: Bool
     var logPath: String
 }
 
@@ -49,6 +50,7 @@ func parseConfigTOML(_ text: String) -> Result<DropBoxWatcherConfig, ConfigLoadE
     var webhookKeyLine = 0
     var webhookURLLine = 0
     var ignorePatterns: [String]?
+    var filePresenter = false
     var logPath: String?
 
     for (key, value) in root {
@@ -84,8 +86,9 @@ func parseConfigTOML(_ text: String) -> Result<DropBoxWatcherConfig, ConfigLoadE
                 switch parseBehaviorTable(table) {
                 case .failure(let error):
                     return .failure(error)
-                case .success(let patterns):
-                    ignorePatterns = patterns
+                case .success(let behavior):
+                    ignorePatterns = behavior.ignore
+                    filePresenter = behavior.filePresenter
                 }
             }
         case "log":
@@ -139,6 +142,7 @@ func parseConfigTOML(_ text: String) -> Result<DropBoxWatcherConfig, ConfigLoadE
             webhookURL: webhookURL,
             webhookKey: webhookKey,
             ignorePatterns: ignorePatterns,
+            filePresenter: filePresenter,
             logPath: logPath
         )
     )
@@ -198,26 +202,41 @@ private func parseWebhookTable(_ table: [String: TomlValue]) -> Result<WebhookFi
     return .success(WebhookFields(url: url, urlLine: urlLine, key: key, keyLine: keyLine))
 }
 
-private func parseBehaviorTable(_ table: [String: TomlValue]) -> Result<[String], ConfigLoadError> {
+private struct BehaviorFields {
+    var ignore: [String]
+    var filePresenter: Bool
+}
+
+private func parseBehaviorTable(_ table: [String: TomlValue]) -> Result<BehaviorFields, ConfigLoadError> {
     var ignore: [String]?
+    var filePresenter = false
     for (name, value) in table {
-        if name != "ignore" {
-            return .failure(.parse("line \(value.line): unknown key \(name) in [behavior]"))
-        }
-        switch value.content {
-        case .arrayOfStrings(let patterns):
-            for pattern in patterns where pattern.contains("/") {
-                return .failure(.parse("line \(value.line): ignore pattern must not contain /"))
+        switch name {
+        case "ignore":
+            switch value.content {
+            case .arrayOfStrings(let patterns):
+                for pattern in patterns where pattern.contains("/") {
+                    return .failure(.parse("line \(value.line): ignore pattern must not contain /"))
+                }
+                ignore = patterns
+            default:
+                return .failure(.parse("line \(value.line): expected an array of strings for ignore"))
             }
-            ignore = patterns
+        case "file_presenter":
+            switch value.content {
+            case .boolean(let flag):
+                filePresenter = flag
+            default:
+                return .failure(.parse("line \(value.line): expected a boolean for file_presenter"))
+            }
         default:
-            return .failure(.parse("line \(value.line): expected an array of strings for ignore"))
+            return .failure(.parse("line \(value.line): unknown key \(name) in [behavior]"))
         }
     }
     guard let ignore else {
         return .failure(.parse("missing [behavior] ignore"))
     }
-    return .success(ignore)
+    return .success(BehaviorFields(ignore: ignore, filePresenter: filePresenter))
 }
 
 private func parseLogTable(_ table: [String: TomlValue]) -> Result<String, ConfigLoadError> {
@@ -275,7 +294,7 @@ private func disallowedWatcherValue(_ value: TomlValue) -> String? {
             }
         }
         return nil
-    case .string, .arrayOfStrings:
+    case .string, .arrayOfStrings, .boolean:
         return nil
     }
 }
