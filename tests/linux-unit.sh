@@ -50,7 +50,6 @@ fi
 
 if [[ -f drop-box-watcher/Watcher.swift ]]; then
   python3 - <<'PY'
-import re
 import sys
 
 path = "drop-box-watcher/Watcher.swift"
@@ -62,15 +61,38 @@ forbidden = [
     "resourceValues",
     "writeLine",
 ]
-pattern = re.compile(
-    r"func\s+(presentedSubitem[^(]*)\([^)]*\)\s*\{",
-    re.MULTILINE,
-)
-for match in pattern.finditer(text):
-    name = match.group(1)
-    start = match.end()
+needle = "func presentedSubitem"
+pos = 0
+while True:
+    idx = text.find(needle, pos)
+    if idx < 0:
+        break
+    sig_start = idx
+    i = idx + len("func ")
+    while i < len(text) and text[i] != "(":
+        i += 1
+    if i >= len(text):
+        break
+    depth = 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                i += 1
+                break
+        i += 1
+    signature = text[sig_start:i]
+    while i < len(text) and text[i].isspace():
+        i += 1
+    if i >= len(text) or text[i] != "{":
+        pos = idx + len(needle)
+        continue
+    body_start = i + 1
     depth = 1
-    i = start
+    i = body_start
     while i < len(text) and depth:
         ch = text[i]
         if ch == "{":
@@ -78,32 +100,34 @@ for match in pattern.finditer(text):
         elif ch == "}":
             depth -= 1
         i += 1
-    body = text[start : i - 1]
+    body = text[body_start : i - 1]
+    label = signature.replace("\n", " ").strip()
     gate_idx = body.find("WatchPathGate")
     if gate_idx < 0:
-        print(f"linux-unit: {name} missing WatchPathGate", file=sys.stderr)
+        print(f"linux-unit: {label} missing WatchPathGate", file=sys.stderr)
         sys.exit(1)
     for token in forbidden:
-        idx = body.find(token)
-        if idx >= 0 and idx < gate_idx:
+        tok_idx = body.find(token)
+        if tok_idx >= 0 and tok_idx < gate_idx:
             print(
-                f"linux-unit: {name} uses {token} before WatchPathGate",
+                f"linux-unit: {label} uses {token} before WatchPathGate",
                 file=sys.stderr,
             )
             sys.exit(1)
-    if "didMoveTo" in name:
+    if "didMoveTo" in signature:
         move_idx = 0
         while True:
-            idx = body.find("newURL.path", move_idx)
-            if idx < 0:
+            path_idx = body.find("newURL.path", move_idx)
+            if path_idx < 0:
                 break
-            if idx < gate_idx:
+            if path_idx < gate_idx:
                 print(
-                    f"linux-unit: {name} uses newURL.path before WatchPathGate",
+                    f"linux-unit: {label} uses newURL.path before WatchPathGate",
                     file=sys.stderr,
                 )
                 sys.exit(1)
-            move_idx = idx + 1
+            move_idx = path_idx + 1
+    pos = idx + len(needle)
 PY
 fi
 
