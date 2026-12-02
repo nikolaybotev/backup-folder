@@ -16,6 +16,8 @@ final class DropBoxFolderWatcher: NSObject, NSFilePresenter {
     /// Resolved directory path; used for FSEvents and scope checks.
     private var watchFolderURL: URL
     private var ignorePatterns: [String]
+    private var filePresenter: Bool
+    private var filePresenterRegistered = false
     private var notifier: WebhookNotifier
     private var log: OperationalLog
     private var claimed: Set<WebhookClaim> = []
@@ -28,6 +30,7 @@ final class DropBoxFolderWatcher: NSObject, NSFilePresenter {
     init(
         watchFolderURL: URL,
         ignorePatterns: [String],
+        filePresenter: Bool,
         notifier: WebhookNotifier,
         log: OperationalLog
     ) {
@@ -35,6 +38,7 @@ final class DropBoxFolderWatcher: NSObject, NSFilePresenter {
         self.watchFolderURL = watchFolderURL.resolvingSymlinksInPath().standardizedFileURL
         self.presentedItemURL = self.watchFolderConfigured
         self.ignorePatterns = ignorePatterns
+        self.filePresenter = filePresenter
         self.notifier = notifier
         self.log = log
         super.init()
@@ -46,7 +50,13 @@ final class DropBoxFolderWatcher: NSObject, NSFilePresenter {
             FSEventStreamInvalidate(fseventStream)
             FSEventStreamRelease(fseventStream)
         }
-        NSFileCoordinator.removeFilePresenter(self)
+        let registration = presenterRegistrationAction(
+            filePresenter: filePresenter,
+            currentlyRegistered: filePresenterRegistered
+        )
+        if registration.remove {
+            NSFileCoordinator.removeFilePresenter(self)
+        }
     }
 
     func start() {
@@ -64,11 +74,26 @@ final class DropBoxFolderWatcher: NSObject, NSFilePresenter {
 
     /// Stops the current folder watch, then starts the new folder, ignore list, notifier, and log.
     /// In-flight webhook posts stay on the notifier they already use.
-    func retarget(folderURL: URL, ignorePatterns: [String], notifier: WebhookNotifier, log: OperationalLog) {
+    func retarget(
+        folderURL: URL,
+        ignorePatterns: [String],
+        filePresenter: Bool,
+        notifier: WebhookNotifier,
+        log: OperationalLog
+    ) {
         presentedItemOperationQueue.addOperation { [self] in
             let previousFolder = self.watchFolderURL.path
             self.invalidateFSEvents(wait: true)
-            NSFileCoordinator.removeFilePresenter(self)
+            self.filePresenter = filePresenter
+            let registration = presenterRegistrationAction(
+                filePresenter: filePresenter,
+                currentlyRegistered: self.filePresenterRegistered
+            )
+            if registration.remove {
+                NSFileCoordinator.removeFilePresenter(self)
+                self.filePresenterRegistered = false
+                self.log.writeLine("removed file presenter")
+            }
             self.watchFolderConfigured = folderURL.standardizedFileURL
             self.watchFolderURL = folderURL.resolvingSymlinksInPath().standardizedFileURL
             self.presentedItemURL = self.watchFolderConfigured
@@ -85,13 +110,20 @@ final class DropBoxFolderWatcher: NSObject, NSFilePresenter {
     }
 
     func registerOnMainRunLoop() {
-        log.writeLine("registering file presenter")
         if let excluded = try? watchFolderURL.resourceValues(forKeys: [.ubiquitousItemIsExcludedFromSyncKey]),
            excluded.ubiquitousItemIsExcludedFromSync == true {
             log.writeLine("ERROR: watch folder is excluded from iCloud sync")
         }
-        NSFileCoordinator.addFilePresenter(self)
-        log.writeLine("registered file presenter")
+        let registration = presenterRegistrationAction(
+            filePresenter: filePresenter,
+            currentlyRegistered: filePresenterRegistered
+        )
+        if registration.add {
+            log.writeLine("registering file presenter")
+            NSFileCoordinator.addFilePresenter(self)
+            log.writeLine("registered file presenter")
+            filePresenterRegistered = true
+        }
         presentedItemOperationQueue.addOperation { [self] in
             self.startupScan()
         }
