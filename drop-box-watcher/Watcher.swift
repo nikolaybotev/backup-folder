@@ -72,7 +72,8 @@ final class DropBoxFolderWatcher: NSObject, NSFilePresenter {
         }
     }
 
-    /// Stops the current folder watch, then starts the new folder, ignore list, notifier, and log.
+    /// Enqueues a folder swap on `presentedItemOperationQueue` and returns.
+    /// The startup scan is queued later from `registerOnMainRunLoop`.
     /// In-flight webhook posts stay on the notifier they already use.
     func retarget(
         folderURL: URL,
@@ -90,26 +91,6 @@ final class DropBoxFolderWatcher: NSObject, NSFilePresenter {
                 log: log
             )
         }
-    }
-
-    /// Same work as `retarget`, but does not return until the folder swap and startup scan finish.
-    func retargetAndWait(
-        folderURL: URL,
-        ignorePatterns: [String],
-        filePresenter: Bool,
-        notifier: WebhookNotifier,
-        log: OperationalLog
-    ) {
-        let op = BlockOperation { [self] in
-            self.performRetarget(
-                folderURL: folderURL,
-                ignorePatterns: ignorePatterns,
-                filePresenter: filePresenter,
-                notifier: notifier,
-                log: log
-            )
-        }
-        presentedItemOperationQueue.addOperations([op], waitUntilFinished: true)
     }
 
     private func performRetarget(
@@ -142,7 +123,6 @@ final class DropBoxFolderWatcher: NSObject, NSFilePresenter {
         }
         self.presenterGeneration += 1
         self.start()
-        self.startupScan()
         self.scheduleRegister()
     }
 

@@ -53,7 +53,7 @@ Small macOS CLI that snapshots a folder with APFS copy-on-write clones (`backup-
 - Do not treat the four-hour-through-30-day tier list as the code default; absent keys resolve to `defaultTiers` in `Retention.swift`.
 - Do not gate watcher rechecks on direct-child paths only; nested regular files are in scope via `WatchScope.swift`.
 - Do not stat, resolve, or log a file-presenter path that is outside the configured watch directory; a move out is only a leave.
-- Do not call `NSFileCoordinator.addFilePresenter` or `removeFilePresenter` unless `[behavior] file_presenter` is true; the default is false when the key is omitted. Do not add a re-check timer. `startupScan()` runs on start and on retarget whether or not the presenter is registered; when a presenter callback runs, `WatchPathGate` still runs before filesystem access.
+- Do not call `NSFileCoordinator.addFilePresenter` or `removeFilePresenter` unless `[behavior] file_presenter` is true; the default is false when the key is omitted. Do not add a re-check timer. `startupScan()` runs once on start and once on retarget, queued from `registerOnMainRunLoop`, whether or not the presenter is registered; do not also call it from `performRetarget`. The only retarget entry point is non-blocking `retarget`; do not wait on `presentedItemOperationQueue` from that queue. When a presenter callback runs, `WatchPathGate` still runs before filesystem access.
 
 ## Cursor Cloud specific instructions
 
