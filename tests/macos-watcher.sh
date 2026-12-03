@@ -546,6 +546,22 @@ PY
   return 1
 }
 
+assert_one_second_txt_enqueue_in_reload_tail() {
+  if ! python3 - "$LOG" "$reload_size" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+tail = text[int(sys.argv[2]):]
+needle = "webhook enqueue files=second.txt"
+if tail.count(needle) != 1:
+    sys.exit(1)
+PY
+  then
+    echo "macos-watcher: reload log must contain one enqueue for second.txt" >&2
+    print_watcher_diagnostics
+    exit 1
+  fi
+}
+
 write_watcher_config() {
   local watch_folder="$1"
   local mode="$2"
@@ -647,19 +663,7 @@ if ! poll_for_files '["second.txt"]' "$posts_before_two"; then
   print_watcher_diagnostics
   exit 1
 fi
-if ! python3 - "$LOG" "$reload_size" <<'PY'
-import sys
-text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
-tail = text[int(sys.argv[2]):]
-needle = "webhook enqueue files=second.txt"
-if tail.count(needle) != 1:
-    sys.exit(1)
-PY
-then
-  echo "macos-watcher: reload log must contain one enqueue for second.txt" >&2
-  print_watcher_diagnostics
-  exit 1
-fi
+assert_one_second_txt_enqueue_in_reload_tail
 posts_before_after_reload="$(wc -l < "$POSTS" | tr -d ' ')"
 printf 'after-stream' >"$WATCH_TWO/after-reload.txt"
 if ! poll_for_files '["after-reload.txt"]' "$posts_before_after_reload"; then
@@ -668,6 +672,7 @@ if ! poll_for_files '["after-reload.txt"]' "$posts_before_after_reload"; then
   print_watcher_diagnostics
   exit 1
 fi
+assert_one_second_txt_enqueue_in_reload_tail
 if python3 - "$LOG" "$reload_size" <<'PY'
 import sys
 text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
