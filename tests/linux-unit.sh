@@ -73,15 +73,17 @@ import sys
 
 
 def strip_line_comments(src: str) -> str:
-    out = []
+    """Remove // comments but keep string length so offsets match the source."""
+    out: list[str] = []
     for line in src.splitlines(keepends=True):
+        new_line: list[str] = []
         in_str = False
         esc = False
         i = 0
-        cut = len(line)
         while i < len(line):
             ch = line[i]
             if in_str:
+                new_line.append(ch)
                 if esc:
                     esc = False
                 elif ch == "\\":
@@ -90,12 +92,34 @@ def strip_line_comments(src: str) -> str:
                     in_str = False
             elif ch == '"':
                 in_str = True
+                new_line.append(ch)
             elif ch == "/" and i + 1 < len(line) and line[i + 1] == "/":
-                cut = i
-                break
+                while i < len(line) and line[i] not in "\n\r":
+                    new_line.append(" ")
+                    i += 1
+                continue
+            else:
+                new_line.append(ch)
             i += 1
-        out.append(line[:cut])
+        out.append("".join(new_line))
     return "".join(out)
+
+
+def matching_brace(text: str, open_idx: int) -> int:
+    if open_idx < 0 or open_idx >= len(text) or text[open_idx] != "{":
+        return -1
+    depth = 0
+    i = open_idx
+    while i < len(text):
+        ch = text[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
 
 
 def find_function_bodies(text: str) -> list[tuple[str, int, int, str]]:
@@ -166,7 +190,8 @@ def enclosing_function(offset: int, bodies: list[tuple[str, int, int, str]]) -> 
 
 path = "drop-box-watcher/Watcher.swift"
 text = open(path, encoding="utf-8").read()
-bodies = find_function_bodies(text)
+scrubbed = strip_line_comments(text)
+bodies = find_function_bodies(scrubbed)
 by_name = {name: body for name, _, _, body in bodies}
 
 for forbidden in ("retargetAndWait", "waitUntilFinished"):
@@ -210,7 +235,6 @@ def is_startup_scan_declaration(scrubbed: str, idx: int) -> bool:
     ) is not None
 
 
-scrubbed = strip_line_comments(text)
 invocation_idx: list[int] = []
 idx = 0
 while idx < len(scrubbed):
@@ -250,10 +274,11 @@ if add_idx >= 0 and scan_idx < add_idx:
     sys.exit(1)
 if add_idx >= 0:
     add_block_start = reg_body.rfind("{", 0, add_idx)
-    scan_block = reg_body[add_block_start:scan_idx] if add_block_start >= 0 else ""
-    if "startupScan()" in scan_block:
-        print("linux-unit: startupScan must not sit inside addFilePresenter block", file=sys.stderr)
-        sys.exit(1)
+    if add_block_start >= 0:
+        add_block_end = matching_brace(reg_body, add_block_start)
+        if add_block_end < 0 or scan_idx <= add_block_end:
+            print("linux-unit: startupScan must not sit inside addFilePresenter block", file=sys.stderr)
+            sys.exit(1)
 PY
 fi
 
