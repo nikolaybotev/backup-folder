@@ -46,6 +46,9 @@ Stage 1 only of a new backup-folder change: write the intent and spec, open the 
 Repo: nikolaybotev/backup-folder (public). Say "this repo" in prose. Docs and code stay generic: no hostnames, account names, real local paths, phones, emails, or resource IDs.
 
 Read before writing:
+- <agent store>/personal-data.md
+- <agent store>/review-and-merge.md
+- <agent store>/preferences.md (pull-request and model rules)
 - Existing chain: intent/file-presenter-flag/intent.md, spec.md, plan.md
 - Current code the spec must match or correct: drop-box-watcher/Watcher.swift (performRetarget, registerOnMainRunLoop, retarget, retargetAndWait), drop-box-watcher/main.swift config-reload path, tests/linux-unit.sh presenter/startupScan scans, drop-box-watcher/PresenterRegistration.swift, tests/macos-watcher.sh reload assertions
 - AGENTS.md in the repo for commands and conventions
